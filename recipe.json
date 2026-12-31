@@ -1,0 +1,16 @@
+{
+  "name": "Super Monaco GP test disc 15",
+  "file": "Super Monaco GP",
+  "note": "A new options menu over the title screen and a new pause panel. Link play puts two players in the same race, on two Saturns joined by a link cable.",
+  "made": "2026-12-31 10:53:42",
+  "header": { "maker": "SEGA TP KAISHA-A", "product": "T-99901G", "version": "V0.015", "date": "20261230", "areas": "JTUE", "pads": "JAS", "title": "ARCADE PROGRAM TEST", "text": "ARCADE PROGRAM TEST\n", "label": "DRIVE", "sectors": 3072 },
+  "sh": "-m2 -mb -std=gnu11 -ffreestanding -fno-builtin -fomit-frame-pointer -fwrapv -Igen -Isrc -w",
+  "m68k": "-mcpu=68000 -Os -O2 -w -fwrapv -fno-pic -ffreestanding -fno-builtin -fomit-frame-pointer -Isrc/sound",
+  "sources": ["src/arcade.h", "src/arcade_mem.c", "src/autodrive.h", "src/crt7.s", "src/difficulty.h", "src/font.inc", "src/link.c", "src/link.h", "src/link7.ld", "src/linkplay.h", "src/main.c", "src/sub.h", "src/sound/slink.ld", "src/sound/snd.h", "src/sound/snddrv.c", "src/sound/sstart.s", "src/sound/tab.h"],
+  "programs": [
+    { "out": "gen/snd68.bin", "cpu": "m68k", "script": "src/sound/slink.ld", "parts": ["src/sound/sstart.s", ["gen/snd.c", "-fno-gcse -fno-crossjumping"], ["src/sound/snddrv.c", ""]] },
+    { "out": "gen/main.bin", "cpu": "sh", "script": "src/link7.ld", "parts": ["src/crt7.s", ["src/main.c", "-O2"], ["src/link.c", "-O2"], ["gen/player.c", "-Os"], ["gen/sub.c", "-O2"], ["src/arcade_mem.c", "-O2"], "gen/data.s"] }
+  ],
+  "limit": 520192,
+  "disc": "0237f82d6e48ebb3b52e8c1e63bba606ff575f7c00bf727c3b99ce2965c13ec7"
+}

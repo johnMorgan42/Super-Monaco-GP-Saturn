@@ -1,0 +1,17 @@
+# the game itself, and everything the builder makes from it, stay out of the repository
+/work/
+/disc/
+/gen/
+/rom/
+__pycache__/
+*.zip
+!/web/pyodide/python_stdlib.zip
+*.key
+*.bin
+*.BIN
+*.iso
+*.cue
+*.asm
+player.c
+sub.c
+snd.c

@@ -1,0 +1,1 @@
+SECTIONS { . = 0; .text : { sstart.o(.text) *(.text .text.* .rodata .rodata.*) } .data : { *(.data .data.*) } .bss : { *(.bss .bss.* COMMON) } _end = .; ASSERT(_end < 0xF800, "too big") /DISCARD/ : { *(.comment .note* .eh_frame) } }

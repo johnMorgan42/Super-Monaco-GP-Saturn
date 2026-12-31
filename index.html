@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super Monaco GP for the Sega Saturn: disc builder</title>
+<meta name="description" content="Make the disc of the Sega Saturn fan port of Super Monaco GP from your own copy of the arcade game, in your browser.">
+<link rel="icon" href="web/icon.svg">
+<link rel="stylesheet" href="web/style.css">
+</head>
+<body>
+<header>
+  <h1><span>Super Monaco GP</span> for the Sega Saturn</h1>
+  <p>A fan-made port of the 1989 arcade game. This page builds the disc from your own copy.</p>
+</header>
+<main>
+  <section aria-labelledby="build-title">
+    <h2 id="build-title">Build your disc</h2>
+    <p>You need the arcade game's ROM set, World version Rev B. MAME calls it <code>smgp.zip</code>. Everything happens inside your browser: your files are never uploaded, and there are no game files on this site.</p>
+    <div id="drop">
+      <label class="button" for="files">Choose smgp.zip</label>
+      <input id="files" type="file" multiple>
+      <p class="hint">or drop it here. File names don't matter, and loose files work too.</p>
+    </div>
+    <p id="note" role="status"></p>
+    <button id="build" disabled>Build the disc</button>
+    <div id="working" hidden>
+      <progress id="bar" max="1" value="0" aria-label="How far it is"></progress>
+      <p id="doing" role="status"></p>
+      <p class="hint">Keep this page open. It works your computer hard for a few minutes.</p>
+    </div>
+    <div id="ready" hidden>
+      <h3>Your disc is ready</h3>
+      <p id="same"></p>
+      <p><a id="zip" class="button">Download the disc (zip)</a></p>
+      <p>Unpack it into a folder of its own and open the <code>.cue</code> in your emulator. For a Saroo, copy that folder into <code>SAROO/ISO</code>. The <code>.cue</code> and <code>.bin</code> must be directly in it, not in another folder inside it.</p>
+      <p class="hint">Or without a zip: <a id="bin"></a> and <a id="cue"></a>.</p>
+    </div>
+  </section>
+  <section aria-labelledby="version-title">
+    <h2 id="version-title">This version</h2>
+    <p id="version"></p>
+  </section>
+  <section aria-labelledby="know-title">
+    <h2 id="know-title">Good to know</h2>
+    <dl>
+      <dt>What the page does</dt><dd>It checks your ROM set, translates the arcade's own program for the Saturn's processors, compiles it, converts the pictures and sound, and writes the disc. That is why it brings a compiler along, about 30 MB to load in all.</dd>
+      <dt>What you need</dt><dd>A computer with an up-to-date browser and about 4 GB of free memory.</dd>
+      <dt>My file isn't accepted</dt><dd>The page says what it found and what is missing. Only World, Rev B works. The US and Japan versions have a different program, and the home versions are different games. 7z and RAR files have to be unpacked first.</dd>
+      <dt>Where can I get the game?</dt><dd>Please don't ask here. Use a copy that you own.</dd>
+    </dl>
+  </section>
+</main>
+<footer>
+  <p>An unofficial fan project, not made, endorsed or licensed by Sega. Super Monaco GP and Sega Saturn are trademarks of Sega. <a href="web/LICENSES.md">Software this page uses</a></p>
+</footer>
+<script type="module" src="web/app.js"></script>
+</body>
+</html>
