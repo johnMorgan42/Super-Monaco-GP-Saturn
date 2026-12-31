@@ -1,9 +1,9 @@
 """Follow the Z80 sound program from reset and NMI, tables included. walk() -> {address: (text, size)}"""
 import os
 import z80,re
-rom=open(os.environ['SMGP_ROM']+'/epr-12535.8','rb').read()[:0xF000];w=lambda a:rom[a]|rom[a+1]<<8
+rom=open(os.environ['SMGP_ROM']+'/epr-12436.17','rb').read()[:0xF000];w=lambda a:rom[a]|rom[a+1]<<8
 _m=z80.Z80Machine()
-TAB={0x1e4:[w(0x1ef+2*i) for i in range(32)],0x467:sorted({w(0x468+2*i) for i in range(256)}),0xb0a:[w(0xb0f+2*i) for i in range(8)],0xda0:[w(0xda1+2*i) for i in range(8)],0x1601:[w(0x1602+2*i) for i in range(5)]}
+TAB={0x1e4:[w(0x1ef+2*i) for i in range(32)],0x467:sorted({w(0x468+2*i) for i in range(256)}),0xb0a:[w(0xb0f+2*i) for i in range(8)],0xda0:[w(0xda1+2*i) for i in range(8)],0x15c8:[w(0x15c9+2*i) for i in range(5)]}
 def num(s):
     s=s.strip();m=re.fullmatch(r'(0x[0-9a-f]+|[0-9a-f]+h|\d+)',s)
     if not m:return None

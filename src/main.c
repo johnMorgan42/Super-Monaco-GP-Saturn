@@ -159,7 +159,7 @@ static int cd_read(u32 s, u8 *d, u32 n)
 /* ---------- video ---------- */
 #define BANK_TILE 64                      /* colour banks: 0-2 mine, 3-63 sprites (43 at most at once), 64-127 tiles (51 in a race, with the mirror) */
 static void flip(void)                   /* draw what is in the list and show it */
-{ vb_in(); vb_out(); kick(); while (v1_busy) look(); vb_in(); V1(TVMR) = 8; V1(FBCR) = 3; vb_out(); V1(TVMR) = 0; }
+{ vb_in(); vb_out(); kick(); while (v1_busy) look(); vb_in(); V2(0x110) = 0; V1(TVMR) = 8; V1(FBCR) = 3; vb_out(); V1(TVMR) = 0; }
 static void show(const cmd_t *l, int n)   /* start-up pages: draw and show at once */
 {
     const u32 *s = (const u32 *)l; volatile u32 *d = (volatile u32 *)VDP1V;
@@ -201,9 +201,29 @@ static u32 bad_at, nbad; void a_bad(u32 a) { if (!nbad++) bad_at = a; }
 #define MAIL(i) R16(SNDRAM + 0xFE00 + (i) * 2)      /* 0 written by us, 1 read, 2 overruns, 3 worst, 4 alive, 5 errors, 16 bytes in: 32 packets of 12 */
 extern const u8 d_snd[], d_snd_end[];
 static int snd_n; static u16 snd_head;
+#ifdef SNDLOG
+static u8 last_cmd, snd_last[12];
+#endif
+static void halt(const char *s, u32 v);
+static void report(const char *what, u32 pc, u32 pr, u32 x);
+static int menu_, tune_t;                /* packets since the title music began: it starts again while the options are open */
 void sound_byte(u32 v)
 {
+    if (!snd_n) { v &= 0xFF; tune_t++; if (menu_ == 1 && v == 0x80 && tune_t > 800) v = 0x86; if (v == 0x86) tune_t = 0; }
+#ifdef JUKE
+    { static int t; if (snd_n == 0) v = ++t == 300 ? JUKE : 0x80; else if (snd_n != 3) v = 0;
+#ifdef JUKEH
+      if (t == JUKEH) { R16(0x25B00408) = 0; report("SOUND", (u32)MAIL(4) << 16 | MAIL(2), (u32)MAIL(0) << 16 | MAIL(1), (u32)MAIL(5) << 16 | R16(SNDRAM + 0x15900)); }
+#endif
+    }
+#endif
+#ifdef SNDLOG
+    if (!snd_n && v > 0x80) last_cmd = v;
+#endif
     static u8 b[12]; b[snd_n++] = v; if (snd_n < 11) return; snd_n = 0;
+#ifdef SNDLOG
+    for (int i = 0; i < 11; i++) snd_last[i] = b[i];
+#endif
     volatile u16 *d = (volatile u16 *)(SNDRAM + 0xFE10 + (snd_head & 31) * 12); for (int i = 0; i < 6; i++) d[i] = b[2 * i] << 8 | b[2 * i + 1];
     MAIL(0) = ++snd_head;
 }
@@ -245,21 +265,30 @@ static int resident(int i)                /* page + 1, or 0 */
 
 /* ---------- colours ---------- */
 static u8 s_bank[256], b_pal[128], t_bank[128]; static u16 b_use[128]; static int t_next = BANK_TILE;
+static int nlent; static u8 lent[BANK_TILE];                 /* sprite banks that hold tile colours for now */
 static u8 fresh[128];                     /* colour banks to send in the next blanking */
 static inline u16 colour(u32 v) { return 0x8000 | (v >> 8 & 15) << 11 | (v >> 14 & 1) << 10 | (v >> 4 & 15) << 6 | (v >> 13 & 1) << 5 | (v & 15) << 1 | (v >> 12 & 1); }
 static int sbank(int p)
 {
     int b = s_bank[p]; if (b) { b_use[b] = now_f; return b; }
     int old = 3; u16 age = 0;
-    for (b = 3; b < BANK_TILE; b++) { u16 a = now_f - b_use[b]; if (a > age) age = a, old = b; }
+    for (b = 3; b < BANK_TILE; b++) { if (lent[b]) continue; u16 a = now_f - b_use[b]; if (a > age) age = a, old = b; }
     if (b_pal[old]) s_bank[b_pal[old] - 1] = 0;
     b_pal[old] = p + 1; s_bank[p] = old; b_use[old] = now_f; fresh[old] = 1; return old;
 }
 static int t_full;
+static __attribute__((cold, noinline)) int tbank_more(int p)      /* no bank left: borrow the sprite bank that has been idle longest; the next fresh start gives it back */
+{
+    int old = 0; u16 age = 8;
+    for (int b = 3; b < BANK_TILE; b++) { u16 a = now_f - b_use[b]; if (!lent[b] && a > age) age = a, old = b; }
+    if (!old || nlent >= 16) { t_full = 1; return 127; }
+    if (b_pal[old]) s_bank[b_pal[old] - 1] = 0;
+    nlent++; lent[old] = 1; b_pal[old] = p + 1; fresh[old] = 1; return t_bank[p] = old;
+}
 static inline int tbank(int p)
 {
     if (t_bank[p]) return t_bank[p];
-    if (t_next >= 128) { t_full = 1; return 127; }
+    if (t_next >= 128) return tbank_more(p);
     t_bank[p] = t_next; b_pal[t_next] = p + 1; fresh[t_next] = 1; return t_next++;
 }
 static void colours(void)                 /* in blanking */
@@ -270,31 +299,34 @@ static void colours(void)                 /* in blanking */
         else if (i >= 0x1C0) { int t = (i - 0x1C0) * 2; if (t_bank[t]) fresh[t_bank[t]] = 1; if (t_bank[t + 1]) fresh[t_bank[t + 1]] = 1; } }
     for (int b = 3; b < 128; b++) if (fresh[b]) { fresh[b] = 0; if (!b_pal[b]) continue;
         volatile u16 *d = (volatile u16 *)(CRAM + b * 32);
-        if (b < BANK_TILE) { const u16 *s = p + (b_pal[b] - 1) * 16; for (int i = 0; i < 16; i++) d[i] = colour(s[i]); }
+        if (b < BANK_TILE && !lent[b]) { const u16 *s = p + (b_pal[b] - 1) * 16; for (int i = 0; i < 16; i++) d[i] = colour(s[i]); }
         else { const u16 *s = p + 0x1C00 + (b_pal[b] - 1) * 8; for (int i = 0; i < 8; i++) d[i] = colour(s[i]); } }
 }
 
 /* ---------- tiles, scrolling, sky ---------- */
 static u32 t_over;
+#ifdef CHECKMAP
+static void check_map(void);
+#endif
 /* The arcade has a second set of pages and scroll values, and each row of 8 lines can switch to it (bit 15 of its row word). The mirror
    uses it for the view behind, and the tunnel for black. Here the second set is the lower half of each layer's map, reached by a scroll
    value for every line (which includes the line number). The tables are written while the other pair is on screen. */
 #define LTAB(k, n) (VDP2V + 0x71000 + (k) * 0x1000 + (n) * 0x800)
-static const u8 alt_pg[6] = { 25, 26, 27, 29, 30, 31 }; static u8 alt_key[6]; static u16 alt_use[6]; static int l_now; static u16 l_map[2];
+static const u8 alt_pg[6] = { 25, 26, 27, 29, 30, 31 }; static u8 alt_key[6]; static u16 alt_use[6], alt_f; static int l_now; static u16 l_map[2];
 static u32 tile_word(u32 w) { return w & 0x1FFF ? tbank(w >> 6 & 0x7F) << 16 | (w & 0x1FFF) : 0; }
 static int alt_page(int top, int low)     /* a Saturn page that holds arcade page "top" above page "low" */
 {
     int k = low << 4 | top, i, old = 0; u16 age = 0; if (!k) return 16;
-    for (i = 0; i < 6 && alt_key[i] != k; i++) { u16 a = now_f - alt_use[i]; if (a >= age) age = a, old = i; }
+    for (i = 0; i < 6 && alt_key[i] != k; i++) { u16 a = alt_f - alt_use[i]; if (a >= age) age = a, old = i; }
     int all = i == 6; if (all) i = old, alt_key[i] = k;
-    alt_use[i] = now_f; volatile u32 *d = (volatile u32 *)(VDP2V + alt_pg[i] * 0x4000);
+    alt_use[i] = alt_f; volatile u32 *d = (volatile u32 *)(VDP2V + alt_pg[i] * 0x4000);
     for (int r = 0; r < 64; r++, d += 64) { int a = (r < 32 ? top : low) * 32 + (r & 31); if (!all && (a < 256 || !d_row[a])) continue;
         const u16 *q = (const u16 *)(a_tile + a * 128); for (int c = 0; c < 64; c++) d[c] = tile_word(q[c]); if (!(r & 7)) look(); }
     return alt_pg[i];
 }
 static void line_tables(void)
 {
-    const u16 *t = (const u16 *)(a_tile + 0x10E80); l_now ^= 1; u32 done = 0;
+    const u16 *t = (const u16 *)(a_tile + 0x10E80); l_now ^= 1; alt_f++; u32 done = 0;
     for (int n = 0; n < 2; n++) {
         const u16 *row = (const u16 *)(a_tile + 0x10F80 + n * 64); volatile u32 *d = (volatile u32 *)LTAB(l_now, n); int any = 0;
         for (int k = 0; k < 28; k++) { int a = row[k] >> 15; any |= a; u32 x = ((0xC0 - t[12 + n + a * 2]) & 0x3FF) << 16; int y = t[8 + n + a * 2] + k * 8;
@@ -302,10 +334,13 @@ static void line_tables(void)
         look();
         if (any) { int v = t[2 + n], p = alt_page(v & 15, v >> 8 & 15), q = alt_page(v >> 4 & 15, v >> 12); l_map[n] = q << 8 | p; done |= 1 << (v & 15) | 1 << (v >> 4 & 15) | 1 << (v >> 8 & 15) | 1 << (v >> 12); }
     }
-    for (int p = 8; p < 16; p++) if (done >> p & 1) for (int r = 0; r < 32; r++) d_row[p * 32 + r] = 0;
+    for (int p = 8; p < 16; p++) if (done >> p & 1) {
+        int ch = 0; for (int r = 0; r < 32; r++) ch |= d_row[p * 32 + r], d_row[p * 32 + r] = 0;
+        if (ch) for (int i = 0; i < 6; i++) if (alt_use[i] != alt_f && ((alt_key[i] & 15) == p || alt_key[i] >> 4 == p)) alt_key[i] = 0;      /* a copy that is not on screen has missed this change */
+    }
 }
 /* Menus: a panel on top of the picture, written in the arcade's own lettering on its text layer */
-static int menu_, m_at, m_dirty; static s8 m_r0, m_r1, m_x0, m_x1;      /* the panel in letters: rows r0 up to r1, columns x0 up to x1 */
+static int m_at, m_dirty; static s8 m_r0, m_r1, m_x0, m_x1;      /* the panel in letters: rows r0 up to r1, columns x0 up to x1 */
 static __attribute__((cold, noinline)) void m_put(int r, int x, const char *s, int col)
 { volatile u32 *d = (volatile u32 *)(TEXTPG + r * 256) + 24 + x; u32 b = tbank(col) << 16; for (; *s; s++) *d++ = *s == ' ' ? 0 : b | *s; }
 static void menu_text(void);
@@ -313,7 +348,10 @@ static void tile_rows(void)
 {
     const u16 *reg = (const u16 *)(a_tile + 0x10E80); u32 seen = 0;      /* only the pages on screen; the others stay marked for later */
     for (int i = 0; i < 2; i++) seen |= 1 << (reg[i] & 7) | 1 << (reg[i] >> 4 & 7);
-    if (t_full) { t_full = 0; t_over++; t_next = BANK_TILE; for (int i = 0; i < 128; i++) t_bank[i] = 0; for (int i = 0; i < 6; i++) alt_key[i] = 0; for (int r = 0; r < 256; r++) d_row[r] = 1; for (int r = 512; r < 540; r++) d_row[r] = 1; m_dirty = 1; }
+#ifdef SQUEEZE
+    if (R16_(0xFC0A) >> 8 == 9 && t_next > BANK_TILE + 40 && t_next < BANK_TILE + SQUEEZE) t_next = BANK_TILE + SQUEEZE;
+#endif
+    if (t_full) { t_full = 0; t_over++; t_next = BANK_TILE; for (int i = 3; i < BANK_TILE; i++) if (lent[i]) { t_bank[b_pal[i] - 1] = 0; lent[i] = b_pal[i] = 0; } nlent = 0; for (int i = 0; i < 128; i++) t_bank[i] = 0; for (int i = 0; i < 6; i++) alt_key[i] = 0; for (int r = 0; r < 256; r++) d_row[r] = 1; for (int r = 512; r < 540; r++) d_row[r] = 1; m_dirty = 1; }
     for (int r = 512; r < 540; r++) if (d_row[r]) { d_row[r] = 0;
         const u16 *s = (const u16 *)(a_tile + r * 128); volatile u32 *d = (volatile u32 *)(TEXTPG + (r - 512) * 256);
         int in = menu_ && r - 512 >= m_r0 && r - 512 < m_r1;
@@ -324,9 +362,30 @@ static void tile_rows(void)
         for (int i = 0; i < 64; i++) { u32 w = *s++; u32 v = tile_word(w); d[0x800] = v; *d++ = v; }
         look(); }
     line_tables();
+#ifdef CHECKMAP
+    if (!t_full) check_map();
+#endif
 }
+/* The arcade switches its screen off (bit 5 of its output byte) while it changes from one picture to the next. Sprites are shown one step later than the rest, so it comes back on one step later. */
+static int scr_on; static u8 scr_was;
+static void screen(void) { int on = a_ram[0x7E36] >> 5 & 1; scr_on = (on && scr_was) || menu_; scr_was = on; if (!on && (nlent || t_next > 96)) t_full = 1; }   /* and the colours start afresh while nobody sees it */
+#ifdef CHECKMAP
+static u32 cm_n, cm_first; static u16 cm_ph; static u8 cm_q;
+static void check_map(void)               /* test only: is every visible letter of both layers what the arcade's memory says? */
+{
+    const u16 *t = (const u16 *)(a_tile + 0x10E80); int ph = R16_(0xFC0A) >> 8; if (ph == 9 && now_f & 15) return;
+    for (int n = 0; n < 2; n++) for (int k = 0; k < 28; k++) {
+        int al = ((const u16 *)(a_tile + 0x10F80 + n * 64))[k] >> 15, pg = t[n + al * 2], y = (t[8 + n + al * 2] + k * 8) & 511; u32 xs = (0xC0 - t[12 + n + al * 2]) & 1023;
+        int half = y >> 8, r = y >> 3 & 31;
+        for (int c = 0; c < 40; c++) { int x = (xs + c * 8) & 1023, rt = x >> 9, cc = x >> 3 & 63, p = pg >> (rt * 4 + half * 8) & 15;
+            u16 w = *(const u16 *)(a_tile + p * 4096 + r * 128 + cc * 2); u32 want = w & 0x1FFF ? t_bank[w >> 6 & 0x7F] << 16 | (w & 0x1FFF) : 0;
+            int sp = al ? (rt ? l_map[n] >> 8 : l_map[n] & 255) : 16 + (p & 7); u32 got = *(volatile u32 *)(VDP2V + sp * 0x4000 + (al ? half * 32 + r : r) * 256 + cc * 4);
+            if (got != want) { if (!cm_n++) { cm_ph = R16_(0xFC0A); cm_first = n << 28 | al << 24 | p << 16 | r << 8 | cc; } } } }
+}
+#endif
 static void scroll(void)                  /* in blanking */
 {
+    V2(0x110) = scr_on ? 0 : 0x7F;
     const u16 *t = (const u16 *)(a_tile + 0x10E80); int f = t[0], b = t[1];
 #define MP(v) ((16 + ((v) >> 4 & 7)) << 8 | (16 + ((v) & 7)))
     V2(0x40) = MP(f); V2(0x42) = l_map[0]; V2(0x44) = MP(b); V2(0x46) = l_map[1];
@@ -345,16 +404,16 @@ static void prepare(void)
     for (int i = 0; i < 512; i++) if (d_col[i]) { d_col[i] = 0;
         if (i < 256 && s_bank[i]) fresh[s_bank[i]] = 1;
         else if (i >= 0x1C0) { int k = (i - 0x1C0) * 2; if (t_bank[k]) fresh[t_bank[k]] = 1; if (t_bank[k + 1]) fresh[t_bank[k + 1]] = 1; } }
-    for (int b = 3; b < 128; b++) if (fresh[b]) { fresh[b] = 0; if (!b_pal[b]) continue; int n = b < BANK_TILE ? 16 : 8;
+    for (int b = 3; b < 128; b++) if (fresh[b]) { fresh[b] = 0; if (!b_pal[b]) continue; int n = b < BANK_TILE && !lent[b] ? 16 : 8;
         const u16 *s = n == 16 ? p + (b_pal[b] - 1) * 16 : p + 0x1C00 + (b_pal[b] - 1) * 8; for (int i = 0; i < n; i++) c_new[b][i] = colour(s[i]); c_on[b] = 1; }
     m_new[0] = MP(t[0]); m_new[1] = MP(t[1]); l_new = l_now; p += 0x1780;
     for (int y = 0; y < 224; y++) { u16 v = colour(p[a_road[y] & 0x7F]); if (v != b_new[y]) b_new[y] = v, b_on = 1; }
 }
 static void put_in_place(void)            /* in blanking, from the interrupt */
 {
-    V2(0x40) = m_new[0]; V2(0x42) = l_map[0]; V2(0x44) = m_new[1]; V2(0x46) = l_map[1]; V2(0x70) = V2(0x74) = V2(0x80) = V2(0x84) = 0; V2(0x9A) = 0x0606;
+    V2(0x110) = scr_on ? 0 : 0x7F; V2(0x40) = m_new[0]; V2(0x42) = l_map[0]; V2(0x44) = m_new[1]; V2(0x46) = l_map[1]; V2(0x70) = V2(0x74) = V2(0x80) = V2(0x84) = 0; V2(0x9A) = 0x0606;
     for (int n = 0; n < 2; n++) { u32 a = (LTAB(l_new, n) & 0x7FFFF) >> 1; V2(0xA0 + n * 4) = a >> 16; V2(0xA2 + n * 4) = a; }
-    for (int b = 3; b < 128; b++) if (c_on[b]) { c_on[b] = 0; volatile u16 *d = (volatile u16 *)(CRAM + b * 32); for (int i = 0, n = b < BANK_TILE ? 16 : 8; i < n; i++) d[i] = c_new[b][i]; }
+    for (int b = 3; b < 128; b++) if (c_on[b]) { c_on[b] = 0; volatile u16 *d = (volatile u16 *)(CRAM + b * 32); for (int i = 0, n = b < BANK_TILE && !lent[b] ? 16 : 8; i < n; i++) d[i] = c_new[b][i]; }
     if (b_on) { b_on = 0; for (int y = 0; y < 224; y++) R16(BACK_TAB + y * 2) = b_new[y]; }
 }
 
@@ -460,6 +519,12 @@ void draw_list(int race)
     for (int i = npj - 1; i >= 0; i--) { c = emit(c, end, &pj[i]); if (!(i & 7)) look(); }
 #ifdef SHOWBAD
     if (nbad) { static char nb[24]; char *p = hex(nb, bad_at, 8); *p++ = ' '; hex(p, nbad, 4); c = put(c, 8, 70, nb, 1); }
+#endif
+#ifdef SNDLOG
+    { static char nb[48]; char *p = hex(nb, last_cmd, 2); *p++ = ' '; p = hex(p, t_next - BANK_TILE, 2); *p++ = ' '; p = hex(p, t_over, 4); *p++ = ' '; p = hex(p, R16_(0xFC0A), 4); *p++ = ' '; for (int i = 2; i < 8; i++) p = hex(p, snd_last[i], 2); *p = 0; c = put(c, 8, 60, nb, 1); }
+#endif
+#ifdef CHECKMAP
+    { static char nb[48]; char *p = hex(nb, cm_n, 6); *p++ = ' '; p = hex(p, cm_first, 8); *p++ = ' '; p = hex(p, cm_ph, 4); *p++ = ' '; p = hex(p, t_next - BANK_TILE, 2); *p++ = ' '; hex(p, t_over, 2); c = put(c, 8, 60, nb, 1); }
 #endif
     if (note_t) c = put(c, NOTEX, 176, note, 1); if (auto_mark()) c = put(c, 6, show_ms ? 186 : 213, "AUTO DRIVE", 1); if (menu_) c = panel(c); if (show_ms) for (int k = 0; k < 3; k++) c = put(c, 0, 196 + k * 9, fig[k], 0);
     c->ctrl = 0x8000; c++; ncmd[nx] = c - list[nx]; if ((u32)ncmd[nx] > cmds_max) cmds_max = ncmd[nx];
@@ -623,7 +688,7 @@ static void controls(void)
 {
     u32 k = pad(), hit = k & ~pad_was; pad_was = k; int ph = R16_(0xFC0A) >> 8, drive = ph == 6 || ph == 7 || ph == 9;
 #ifdef AUTO
-    { static u32 n; n++; if (!drive && n % 90 == 60 && !ATTRACT) hit |= K_START; if (n == STOPAT) for (;;) ; }
+    { static u32 n; n++; if (!drive && n % 90 == 60 && !ATTRACT && (ph == 3 || ph == 4)) hit |= K_START; if (n == STOPAT) for (;;) ; }
 #endif
 #ifdef WIN
     if (ph == 9 && (R16_(0xFE74) >> 8) >= 8 && (R16_(0xFE74) >> 8) <= 16) { a_ram[0x7C0D] = 1; if (a_ram[0x7C27] && a_ram[0x7C27] < 128 && R16_(0xFC60) > 1000) a_ram[0x7C27] = 0; }
@@ -773,7 +838,7 @@ static COLD void menu_done(void)          /* start, close or link: the game stan
     menu_close(); save_now(); page_end(); if (was == 2) start_p = 4; else if (was == 4) { menu_open(1); m_at = 2; }
 }
 #include "linkplay.h"
-static int lp_dips(void) { return lp_on ? 0xFF & ~(8 | lp_me) : 0xFF; }   /* the arcade's switches: two machines, and which one this is */
+static int lp_dips(void) { return lp_on ? 0x7F & ~(8 | lp_me) : 0x7F; }   /* the arcade's switches: the upright cabinet, whose sound board plays the music too; two machines, and which one this is */
 static COLD void pause_page(void)         /* the last picture is drawn again with the panel on top */
 {
     int n = ncmd[cur] - 1; page_begin(); menu_open(5); soft = 0;
@@ -811,7 +876,7 @@ static int plan(int fields)               /* how many steps the next picture nee
 }
 static int hand_over(void)
 {
-    prepare(); q_list = fresh_list != 0;
+    screen(); prepare(); q_list = fresh_list != 0;
     if (fresh_list) { fresh_list = 0; cur ^= 1; while (v1_busy && q_at != 1 && q_at != LISTB + 1) look(); int at = q_at == LISTB + 1 ? 1 : LISTB + 1; upload_at(at, list[cur], ncmd[cur]); q_at = at; }
     int due = vb_n + 1; if (due < q_last + 2) due = q_last + 2; int f = due - q_due; q_due = due; if (f < 0 || f > 12) f = 2;
     q_state = 1; last_vb = ticks(); plan(f); return f;
@@ -845,7 +910,7 @@ void wait_frame(void)
 #endif
     if (pal) plan(fields);
     if (fresh_list) { V1(TVMR) = 8; V1(FBCR) = 3; }
-    scroll(); colours(); vb_out(); V1(TVMR) = 0;
+    screen(); scroll(); colours(); vb_out(); V1(TVMR) = 0;
      t->frames++; t->fields += fields; t->slow += fields > 2; t->v1 += lastv1; if (lastv1 > t->v1max) t->v1max = lastv1;
     t->cpu += lastcpu; if (lastcpu > t->cpumax) t->cpumax = lastcpu; t->sub += lastsub; if (lastsub > t->submax) t->submax = lastsub;
     if (fresh_list) { fresh_list = 0; cur ^= 1; upload(list[cur], ncmd[cur]); kick(); }
@@ -949,7 +1014,7 @@ int main(void)
 {
     slave_was = R32(0x26000250);
     R8(0xFFFFFE92) = 0; R8(0xFFFFFE92) = 0x10; R8(0xFFFFFE92) = 1;     /* cache on */
-    init_video(); V2(0) = 0x8000;
+    init_video(); V2(0x112) = 0; V2(0x114) = V2(0x116) = V2(0x118) = 0x101; V2(0x110) = 0; V2(0) = 0x8000;      /* a colour offset of -255 makes the whole picture black while the arcade's screen is off */
     pal = V2(4) & 1; vb_in(); u16 a = ticks(); vb_in(); vb_in(); vb_in(); frame_ticks = (u16)(ticks() - a) / 3;
     disc_at = data_lba[2]; progress = bar; done_ = DATA_SECTORS / 200 + 1; bar(); done_ = 0;
     if (!cd_setup()) halt("CD SET-UP FAILED", cr[0]);
@@ -963,7 +1028,7 @@ int main(void)
         t += 4 + (n + 3) / 4 * 4;
     }
     get(Z80_AT, (void *)(SNDRAM + 0x10000), Z80_LEN); get(PCM_AT, (void *)(SNDRAM + 0x20000), PCM_LEN);
-    memset(a_tile, 0, 0x11000); memset(a_ram, 0, 0x14000); memset(a_io, 0xFF, 8); a_io[2] = 0;
+    memset(a_tile, 0, 0x11000); memset(a_ram, 0, 0x14000); memset(a_io, 0xFF, 8); a_io[2] = 0; a_io[3] = lp_dips();
     for (int y = 0; y < 224; y++) R16(BACK_TAB + y * 2) = 0x8000;
     
 #ifdef SNDTEST

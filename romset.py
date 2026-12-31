@@ -3,14 +3,14 @@ import io, os, re, zipfile, zlib
 
 # what the port is made from: checksum -> name in MAME's set "smgp"
 NEEDED = {0xBAF1F333: "epr-12563b.58", 0xB5191AF0: "epr-12564b.63", 0x2ABC1982: "317-0126a.key", 0x2C9599C1: "epr-12576a.20", 0xABF9A50B: "epr-12577a.29",
-          0x5851E614: "epr-12429.154", 0x05E00134: "epr-12430.153", 0x35572F4A: "epr-12431.152", 0x80453597: "epr-12535.8",
+          0x5851E614: "epr-12429.154", 0x05E00134: "epr-12430.153", 0x35572F4A: "epr-12431.152", 0x16EC5F0A: "epr-12436.17",
           0xA1C7E712: "mpr-12437.11", 0x6573D46B: "mpr-12438.12", 0x13BF6DE5: "mpr-12439.13",
           0x14BF2A15: "mpr-12425.90", 0x28B60DC0: "mpr-12426.94", 0x0A367928: "mpr-12427.98", 0xEFA80AD5: "mpr-12428.102",
           0x25F46140: "mpr-12421.91", 0xCB51C8F6: "mpr-12422.95", 0x0BE9818E: "mpr-12423.99", 0x0CE00DFC: "mpr-12424.103",
           0xA806EABF: "mpr-12417.92", 0xED1A0F2B: "mpr-12418.96", 0xCE4568CB: "mpr-12419.100", 0x679442EB: "mpr-12420.104",
           0xA867812F: "epr-12609.93", 0x53B99417: "epr-12610.97", 0xBD5C6AB0: "epr-12611.101", 0xAC86E890: "epr-12612.105"}
-# in the set, but not used by the port: the operator's board, the link board, the motor board
-SPARE = {0x16EC5F0A, 0x5020788A, 0x2AFE648B}
+# in the set, but not used by the port: the second sound board, the link board, the motor board
+SPARE = {0x80453597, 0x5020788A, 0x2AFE648B}
 # the main program of the other versions, to be able to say which one it is
 OTHERS = {}
 for name, sums in {"World, Rev A (smgp6)": (0x2E64B10E, 0x5BABA3E7), "World, the first version (smgp5)": (0x6D7325AE, 0xADFBF921, 0x4D917996),

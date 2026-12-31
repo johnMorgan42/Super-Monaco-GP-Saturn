@@ -9,4 +9,4 @@ extern u8 M[65536+16];
 #else
 #define RND (u8)((rnd += 77) & 127)
 #endif
-extern u8 key[16]; extern u16 z80_bad; void z80_tick(void);
+extern u8 key[16]; extern u16 z80_bad; void z80_tick(void); extern void ym_write(u8, u8);

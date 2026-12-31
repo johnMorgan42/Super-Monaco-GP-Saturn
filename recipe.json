@@ -1,15 +1,15 @@
 {
-  "name": "Super Monaco GP 0.10",
+  "name": "Super Monaco GP",
   "file": "Super Monaco GP",
-  "made": "2026-12-31 11:27:45",
-  "header": { "maker": "SEGA TP KAISHA-A", "product": "T-99901G", "version": "V0.016", "date": "20261230", "areas": "JTUE", "pads": "JAS", "title": "ARCADE PROGRAM TEST", "text": "ARCADE PROGRAM TEST\n", "label": "DRIVE", "sectors": 3072 },
+  "made": "2026-12-31 13:13:21",
+  "header": { "maker": "SEGA TP KAISHA-A", "product": "T-99901G", "version": "V1.000", "date": "20261231", "areas": "JTUE", "pads": "JAS", "title": "SUPER MONACO GP", "text": "SUPER MONACO GP\n", "label": "SUPER_MONACO_GP", "sectors": 3072 },
   "sh": "-m2 -mb -std=gnu11 -ffreestanding -fno-builtin -fomit-frame-pointer -fwrapv -Igen -Isrc -w",
-  "m68k": "-mcpu=68000 -Os -O2 -w -fwrapv -fno-pic -ffreestanding -fno-builtin -fomit-frame-pointer -Isrc/sound",
-  "sources": ["src/arcade.h", "src/arcade_mem.c", "src/autodrive.h", "src/crt7.s", "src/difficulty.h", "src/font.inc", "src/link.c", "src/link.h", "src/link7.ld", "src/linkplay.h", "src/main.c", "src/sub.h", "src/sound/slink.ld", "src/sound/snd.h", "src/sound/snddrv.c", "src/sound/sstart.s", "src/sound/tab.h"],
+  "m68k": "-mcpu=68000 -Os -w -fwrapv -fno-pic -ffreestanding -fno-builtin -fomit-frame-pointer -Isrc/sound",
+  "sources": ["src/arcade.h", "src/arcade_mem.c", "src/autodrive.h", "src/crt7.s", "src/difficulty.h", "src/font.inc", "src/link.c", "src/link.h", "src/link7.ld", "src/linkplay.h", "src/main.c", "src/sub.h", "src/sound/fm.h", "src/sound/slink.ld", "src/sound/snd.h", "src/sound/snddrv.c", "src/sound/sstart.s", "src/sound/tab.h", "src/sound/tabfm.h"],
   "programs": [
-    { "out": "gen/snd68.bin", "cpu": "m68k", "script": "src/sound/slink.ld", "parts": ["src/sound/sstart.s", ["gen/snd.c", "-fno-gcse -fno-crossjumping"], ["src/sound/snddrv.c", ""]] },
+    { "out": "gen/snd68.bin", "cpu": "m68k", "script": "src/sound/slink.ld", "parts": ["src/sound/sstart.s", ["gen/snd.c", "-O2 -fno-gcse -fno-crossjumping"], ["src/sound/snddrv.c", ""]] },
     { "out": "gen/main.bin", "cpu": "sh", "script": "src/link7.ld", "parts": ["src/crt7.s", ["src/main.c", "-O2"], ["src/link.c", "-O2"], ["gen/player.c", "-Os"], ["gen/sub.c", "-O2"], ["src/arcade_mem.c", "-O2"], "gen/data.s"] }
   ],
   "limit": 520192,
-  "disc": "50ae043d1f1368456e5ed3e4af5b39b9cf0c478b38d3a1d4ce44c90e82fe2356"
+  "disc": "44aaf4dfb7c3b22751c27ddc256f8b683e0c8cf58425dfb7441dd34a3a281f11"
 }

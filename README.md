@@ -1,6 +1,6 @@
 # Super Monaco GP for the Sega Saturn
 
-A fan-made port of Sega's 1989 arcade game Super Monaco GP to the Sega Saturn. It is a test version: the game runs from the title to the rankings, with sound, but expect rough edges.
+A fan-made port of Sega's 1989 arcade game Super Monaco GP to the Sega Saturn. The whole game is there, from the title to the rankings, with the arcade's music, voices and sound effects.
 
 **There are no game files here.** This repository holds the port's own program and a builder, which makes the disc from your own copy of the arcade game.
 That includes the arcade's program code: the builder decrypts and translates it from your ROMs, and nothing made from it is kept here.

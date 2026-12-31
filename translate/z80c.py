@@ -70,7 +70,7 @@ def tr(a,t,n):
     if op=='exx':return '{u8 q;q=b;b=b2;b2=q;q=c;c=c2;c2=q;q=d;d=d2;d2=q;q=e;e=e2;e2=q;q=h;h=h2;h2=q;q=l;l=l2;l2=q;}'
     if op=='ldir':return '{u16 q=BC,x=HL,y=DE;do M[y++]=M[x++];while(--q);b=c=0;h=x>>8;l=x;d=y>>8;e=y;}'
     if op=='in':return 'a=0;'
-    if op=='out':return ';'
+    if op=='out':return 'ym_r=a;' if 'x00' in r else 'ym_write(ym_r,a);' if 'x01' in r else ';'
     if op=='call':
         v=tgt(a,o[-1]);x=f'M[--sp]={nx>>8};M[--sp]={nx&255};goto L{v:X};'
         return x if len(o)==1 else f'if({cond[o[0]]}){{{x}}}'
@@ -90,7 +90,7 @@ for v in TAB.values():ind|=set(v)
 ind|={0x1e5,0xC0};lab|=ind
 ind={a for a in ind if a in I}
 c=['/* made by z80c.py from the arcade sound program; do not edit */','#include "snd.h"','#define HL (u16)(h<<8|l)','#define DE (u16)(d<<8|e)','#define BC (u16)(b<<8|c)',
-'static u8 S8[16]; static u16 S16[4]; static u8 started, rnd; u8 key[16]; u16 z80_bad;','void z80_tick(void)','{',
+'static u8 S8[16]; static u16 S16[4]; static u8 started, rnd; u8 key[16], ym_r; u16 z80_bad;','void z80_tick(void)','{',
 '  u8 a=S8[0],b=S8[1],c=S8[2],d=S8[3],e=S8[4],h=S8[5],l=S8[6],a2=S8[7],b2=S8[8],c2=S8[9],d2=S8[10],e2=S8[11],h2=S8[12],l2=S8[13],f2=S8[14],cy=0,z=0,s=0; u16 ix=S16[0],iy=S16[1],sp=S16[2],pc;',
 '  static const short off[]={'+','.join(f'[{a}]=&&L{a:X}-&&BAD' for a in sorted(ind))+'};',
 '  if(started){goto LC0go;} started=1; goto L0;']
