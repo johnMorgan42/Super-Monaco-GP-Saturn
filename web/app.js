@@ -5,7 +5,7 @@ const SUMS = { sys_sec: "316019692b31281100ff78848f43115768dc42b7", sys_arej: "7
   sys_areu: "34a2b70e4dd7e5616f24ae8ef0fd70227c8b28c1", sys_aree: "f0a0951a32c83b0d9f2e7a5ae96c3bf97de637a7", sys_init: "385768e091339f55e120dff5f79e545d67b77321" };
 const STOPPED = "a part of the page stopped, perhaps for lack of memory";
 let roms, first, busy = false; const kept = [];
-$("version").textContent = `${recipe.name}. ${recipe.note}`;
+$("version").textContent = `This page builds ${recipe.name}.`;
 
 class Helper {                                              // Python in a worker (worker.js)
   constructor() {

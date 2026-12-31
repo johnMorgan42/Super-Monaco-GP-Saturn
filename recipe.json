@@ -1,7 +1,6 @@
 {
   "name": "Super Monaco GP test disc 16",
   "file": "Super Monaco GP",
-  "note": "Pictures sit in the right place, and the course line on the circuit maps is back. Link play puts two players in the same race, on two Saturns joined by a link cable.",
   "made": "2026-12-31 11:27:45",
   "header": { "maker": "SEGA TP KAISHA-A", "product": "T-99901G", "version": "V0.016", "date": "20261230", "areas": "JTUE", "pads": "JAS", "title": "ARCADE PROGRAM TEST", "text": "ARCADE PROGRAM TEST\n", "label": "DRIVE", "sectors": 3072 },
   "sh": "-m2 -mb -std=gnu11 -ffreestanding -fno-builtin -fomit-frame-pointer -fwrapv -Igen -Isrc -w",

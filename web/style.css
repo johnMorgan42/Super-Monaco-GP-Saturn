@@ -18,6 +18,8 @@ button:hover:enabled, .button:hover { background: var(--kerb-dark); } button:dis
 #note { min-height: 1.55em; margin: .9rem 0; white-space: pre-line; overflow-wrap: anywhere; } #note.bad { font-weight: 600; border-left: 4px solid var(--kerb); padding-left: .8rem; }
 progress { width: 100%; height: 1rem; accent-color: var(--kerb); } #doing { margin: .4rem 0 0; font-variant-numeric: tabular-nums; } #same { color: var(--good); font-weight: 600; } #same.other { color: inherit; }
 dl { margin: 0; } dt { font-weight: 700; } dd { margin: 0 0 .9rem; max-width: 65ch; }
+#new h3, #new summary { font-size: 1.05rem; font-weight: 700; } #new time { font-size: .88rem; font-weight: 400; color: var(--soft); margin-left: .4rem; white-space: nowrap; }
+#new ul { margin: 0 0 1rem; padding-left: 1.2rem; } #new li { margin: 0 0 .35rem; max-width: 65ch; } #new details { border-top: 1px solid var(--line); } #new summary { padding: .6rem 0; cursor: pointer; } #new summary:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 footer { padding: 1.4rem 1.25rem 2.5rem; color: var(--soft); font-size: .9rem; border-top: 1px solid var(--line); }
 header > *, footer > * { max-width: 42rem; margin-inline: auto; } main { max-width: 44.5rem; margin-inline: auto; } #ready { margin-top: 1.4rem; }
 @media (max-width: 30rem) { header { padding: 2rem 1.25rem 2.8rem; } }
