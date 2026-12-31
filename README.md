@@ -7,7 +7,7 @@ That includes the arcade's program code: the builder decrypts and translates it 
 
 ## Get the disc
 
-Open the disc builder (the web page of this repository), choose your ROM set and download the disc a few minutes later. Everything happens inside your browser. Your files are not uploaded anywhere.
+**[Open the disc builder](https://johnmorgan42.github.io/Super-Monaco-GP-Saturn/)**, choose your ROM set and download the disc a few minutes later. Everything happens inside your browser. Your files are not uploaded anywhere.
 
 You need the arcade game, **World, Rev B**. MAME calls the set `smgp`. File names do not matter: the builder looks at what is in the files, and they may be in a zip.
 The US and Japan versions have a different program and do not work, and neither do the home versions. If a file is not accepted, the builder says what it found.
