@@ -371,8 +371,14 @@ static int trim_road = 1;
 static int auto_mark(void);
 static cmd_t *panel(cmd_t *c);
 static const char *note = ""; static int note_t;
+#define DOT 1682                          /* the last entry of the arcade's table, a single point: the course on the circuit pages is drawn with it */
 static cmd_t *emit(cmd_t *c, cmd_t *end, const proj_t *p)
 {
+    if (p->rec == DOT) {
+        if (c >= end) return c;
+        int x = (p->left + 3 * p->s) >> 16, y = p->top >> 16, w = p->s >> 16; if (!w) w = 1;
+        c->ctrl = 4; c->link = 0; c->pmod = 0x00C0; c->colr = sbank(p->pal) << 4 | 5; c->xa = c->xd = x; c->xb = c->xc = x + w - 1; c->ya = c->yb = y; c->yc = c->yd = y + w - 1; return c + 1;
+    }
     int i = p->rec, g = resident(i); const rec_t *r = &d_rec[i], *q = r;
     if (!g) {                              /* not unpacked in time: the next smaller or larger drawing of it stands in */
         static const s8 alt[4] = { 1, -1, 2, -2 };
@@ -416,11 +422,11 @@ void draw_list(int race)
         proj_t t[24]; int nt = 0;
         for (; n; n--, a -= 0x20) {
             int i = (s16)R16_(a + 0x14) >> 4 & ~1; const u8 *e = tab + i;
-            if (*RP(a + 0x1C) & 0x40) flat(0x1C02, (0x100 + e[0] - 5) - 192, e[1] - 1, 0x50 + *RP(a + 0x1D)); else flat(0x1BFC, 0x100 + e[0] - 192, e[1], R16_(a) & 0xFF);
+            if (*RP(a + 0x1C) & 0x40) flat(0x1C02, (0x100 + e[0] - 5) - 190, e[1] - 1, 0x50 + *RP(a + 0x1D)); else flat(0x1BFC, 0x100 + e[0] - 190, e[1], R16_(a) & 0xFF);
         }
         for (int i = 0; i < npj; i++) t[i] = pj[i]; nt = npj; for (int i = 0; i < nt; i++) pj[i] = t[nt - 1 - i];
         const u16 *m = (const u16 *)(MROM + 0x956E + (s16)R16_(0xFC42)); int first = npj;
-        for (int k = 0; k < 3; k++, m += 3) { int q = m[0]; flat(q, (m[2] & 0x1FF) - 192, ((m[1] + *(u16 *)(MROM + q)) & 0x1FF) - 256, 0x60); }
+        for (int k = 0; k < 3; k++, m += 3) { int q = m[0]; flat(q, (m[2] & 0x1FF) - 189, ((m[1] + *(u16 *)(MROM + q)) & 0x1FF) - 256, 0x60); }
         proj_t u = pj[first]; pj[first] = pj[first + 2]; pj[first + 2] = u;
     }
     for (int b = 0xC000; b < 0xE000; b += 0x20) {              /* nearest first */
@@ -428,12 +434,13 @@ void draw_list(int race)
         if (total + n > limit) { limit = 0; continue; } total += n; if (n > 15) n = 15;
         for (const u16 *l = &R16_(b + 2 * n); n; n--, l--) {
             const u16 *q = (const u16 *)(a_sub + (*l & 0x3FFF)); u32 at = q[0]; const u16 *z = (const u16 *)(MROM + 0x30000 + (s16)q[1]);
-            u32 i = ((u16)(q[2] + z[0]) - 0x40Eu) * 43691u >> 18; if (i >= NREC) { a_bad(0xBAD000 | i); continue; }
-            const rec_t *r = &d_rec[i]; if (!r->n || r->fh > 511) continue;     /* one entry of the arcade's table has a negative height, and the arcade leaves it out */
+            u32 i = ((u16)(q[2] + z[0]) - 0x40Eu) * 43691u >> 18; if (i >= NREC && i != DOT) { a_bad(0xBAD000 | i); continue; }
+            static const rec_t dot = { .fw = 8, .fh = 1, .n = 1 };
+            const rec_t *r = i == DOT ? &dot : &d_rec[i]; if (!r->n || r->fh > 511) continue;     /* one entry of the arcade's table has a negative height, and the arcade leaves it out */
             u32 m = z[1]; int hw = r->fw * 32 * m >> 16, hh = r->fh * 64 * m >> 16; if (hh <= 0) continue;
             int x = (s16)q[3], y = (s16)q[4], l0 = 0, l1 = 224;
             if (!race) y += 112; else if (at & 0x1000) { y = ((y + (s16)q[6]) >> 1) + 48; l0 = 12; l1 = 63; } else { y += 172; l0 = 64; }
-            y -= at & 0x2000 ? hh >> 1 : hh; x += 160 - hw;
+            y -= at & 0x2000 ? hh >> 1 : hh; x += (x < 0 ? 163 : 162) - hw;      /* the arcade draws what is left of the middle from its right edge, one dot further on */
             if (y >= l1 || y + hh <= l0 || x >= 320 || x + 2 * hw <= 0) continue;
             int slab = r->slab && race && l0 == 64 && trim_road;
             if (slab) {                    /* a road piece is hidden from the top of a nearer one down, but only where that one covers its whole width: there are side roads */
@@ -443,7 +450,7 @@ void draw_list(int race)
                 s16 *o = sl[nsl++ & 7]; o[0] = a; o[1] = b; o[2] = y; l1 = cover;
             }
             if (npj >= 470) break;
-            proj_t *p = &pj[npj++]; p->left = x << 16; p->top = y << 16; p->s = m << 6; p->rec = i; p->l0 = l0; p->l1 = l1; p->fl = at >> 10 & 3; p->pal = at;
+            proj_t *p = &pj[npj++]; p->left = q[3] & 0x8000 ? (x + 2 * hw << 16) - r->fw * (m << 6) : x << 16; p->top = y << 16; p->s = m << 6; p->rec = i; p->l0 = l0; p->l1 = l1; p->fl = at >> 10 & 3; p->pal = at;
         }
         look();
     }
@@ -451,6 +458,9 @@ void draw_list(int race)
     int nx = cur ^ 1; cmd_t *c = head(list[nx]), *end = list[nx] + MAXCMD - 130;
     if (pal) end = list[nx] + LISTB - 60;                 /* two lists share the list memory, see hand_over */
     for (int i = npj - 1; i >= 0; i--) { c = emit(c, end, &pj[i]); if (!(i & 7)) look(); }
+#ifdef SHOWBAD
+    if (nbad) { static char nb[24]; char *p = hex(nb, bad_at, 8); *p++ = ' '; hex(p, nbad, 4); c = put(c, 8, 70, nb, 1); }
+#endif
     if (note_t) c = put(c, NOTEX, 176, note, 1); if (auto_mark()) c = put(c, 6, show_ms ? 186 : 213, "AUTO DRIVE", 1); if (menu_) c = panel(c); if (show_ms) for (int k = 0; k < 3; k++) c = put(c, 0, 196 + k * 9, fig[k], 0);
     c->ctrl = 0x8000; c++; ncmd[nx] = c - list[nx]; if ((u32)ncmd[nx] > cmds_max) cmds_max = ncmd[nx];
     fresh_list = 1; off = 0; build_t = ticks() - t0;
