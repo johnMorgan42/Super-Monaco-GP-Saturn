@@ -18,9 +18,9 @@ Unpack it into a folder of its own and open the `.cue` in an emulator. For a Sar
 
 ## Playing
 
-Free play: press Start. An options menu follows, with the difficulty (easy, medium or arcade).
+Free play: press Start. An options menu follows, with the difficulty (easy, medium or arcade), link play, analog controls on or off (experimental), and a sound test.
 Start pauses a game, where you can also leave it. A, B, C and Start together go back to the title.
-The 3D Control Pad (stick and triggers) and the Arcade Racer wheel are analog.
+The 3D Control Pad (stick and triggers) and the Arcade Racer wheel are analog. This is experimental: Analog Controls in the options menu shows live what your controller sends, and turns it off if it gives trouble.
 Link play is the arcade's own linked mode: two Saturns joined by a link cable, one player on each, both in the same race.
 
 ## Building it on Linux instead

@@ -206,10 +206,11 @@ static u8 last_cmd, snd_last[12];
 #endif
 static void halt(const char *s, u32 v);
 static void report(const char *what, u32 pc, u32 pr, u32 x);
-static int menu_, tune_t;                /* packets since the title music began: it starts again while the options are open */
+static int menu_, st_at = 1; static volatile int st_cmd, st_next, st_on;      /* sound test: the line chosen, commands to send, and whether it was used */
+static int tune_t;                /* packets since the title music began: it starts again while the options are open */
 void sound_byte(u32 v)
 {
-    if (!snd_n) { v &= 0xFF; tune_t++; if (menu_ == 1 && v == 0x80 && tune_t > 800) v = 0x86; if (v == 0x86) tune_t = 0; }
+    if (!snd_n) { v &= 0xFF; tune_t++; if (v == 0x80 && st_cmd) { v = st_cmd; st_cmd = st_next; st_next = 0; } else if (menu_ == 1 && v == 0x80 && !st_on && tune_t > 800) v = 0x86; if (v == 0x86) tune_t = 0; }
 #ifdef JUKE
     { static int t; if (snd_n == 0) v = ++t == 300 ? JUKE : 0x80; else if (snd_n != 3) v = 0;
 #ifdef JUKEH
@@ -535,40 +536,50 @@ void sprites_off(void) { W16_(0xFE02, R16_(0xFE02) & 0xFF); off = 1; }
 /* ---------- pad ---------- */
 enum { K_B = 1, K_C = 2, K_A = 4, K_START = 8, K_UP = 16, K_DOWN = 32, K_LEFT = 64, K_RIGHT = 128, K_Z = 256, K_Y = 512, K_X = 1024, K_R = 2048, K_L = 4096 };
 static void settle(void) { for (volatile int i = 0; i < 8; i++) ; }
-/* The 3D Control Pad (round-button mode) and the Arcade Racer wheel send their readings in half-bytes, one for each change of a
-   request line, and answer on a second line. The standard pad, and the 3D pad set to "+", are read as before. */
-enum { C_NONE, C_PAD, C_3D, C_WHEEL };
-static int ctl, an_x, an_gas, an_br, driving_;       /* stick or wheel -128 to 127; triggers 0 to 255 */
-#define PDR R8(0x20100075)
-static int serial(u8 *b, int most)
+/* The console's controller chip (SMPC) reads the ports: command 10, INTBACK. It names the controller and gives its analog values. Reading the
+   port by hand worked on a console, but emulators made from Yabause answer that like an ordinary pad, whatever is plugged in. The question goes
+   out as each blanking ends, the answer takes about 2 ms, and nobody waits for it. */
+enum { C_NONE, C_PAD, C_3D, C_WHEEL, C_STICK };
+static int ctl, dev, an_off, an_x, an_y, an_gas, an_br, driving_;       /* dev: what is plugged in; ctl: how it is used; stick or wheel -128 to 127; triggers 0 to 255 */
+#define SMPC_SF R8(0x20100063)
+#define IREG(n) R8(0x20100001 + 2 * (n))
+static volatile u8 p_hold, p_asked, p_new; static u8 p_lat[24], p_raw[24];
+static void pad_latch(void)
 {
-    int n = 0, len = most; PDR = 0x20; settle();
-    while (n < len) {
-        int tr = n & 1, w = 0; PDR = tr ? 0x20 : 0; settle();
-        while (((PDR >> 4) & 1) != tr) if (++w > 600) { n = -1; goto out; }
-        settle(); b[n++] = PDR & 15; if (n == 2) { len = 2 + b[1] * 2; if (len > most) { n = -1; goto out; } }
-    }
-out: PDR = 0x60; settle(); return n;
+    if (!p_asked || SMPC_SF & 1) return;
+    for (int i = 0; i < 24; i++) p_lat[i] = R8(0x20100021 + 2 * i);
+    if (R8(0x20100061) & 0x20) IREG(0) = 0x40;      /* more than fits at once (multitaps): only the first controller is wanted */
+    p_asked = 0; p_new = 1;
 }
-static u32 pad(void)
+static void pad_ask(void)                 /* from the blanking interrupt */
 {
-    u32 r; R8(0x2010007D) = 1; R8(0x20100079) = 0x60;
-#define SEL(v) (R8(0x20100075) = (v), settle(), ~R8(0x20100075) & 0xF)
-    r = SEL(0x60);
-    if (r == 14) {                             /* answers 1: a device of this kind */
-        static u32 last; static int miss; u8 b[16]; int n = serial(b, 16);
-        if (n < 6) { if (++miss > 5) { ctl = C_NONE; last = 0; } return last; }     /* a bad reading: keep the last one */
-        miss = 0; u32 k = (~b[3] & 15) | (~b[2] & 15) << 4 | (~b[4] & 15) << 8 | (b[5] & 8 ? 0 : K_L);
-        if (b[0] == 1 && n >= 14) {
-            ctl = C_3D; an_x = (b[6] << 4 | b[7]) - 128; int y = (b[8] << 4 | b[9]) - 128; an_gas = b[10] << 4 | b[11]; an_br = b[12] << 4 | b[13];
-            if (!driving_) k |= (an_x < -64 ? K_LEFT : an_x > 64 ? K_RIGHT : 0) | (y < -64 ? K_UP : y > 64 ? K_DOWN : 0);
-        } else if (b[0] == 1 && n >= 8) { ctl = C_WHEEL; an_x = (b[6] << 4 | b[7]) - 128; }
-        else ctl = C_PAD;
-        return last = k;
+    pad_latch(); if (p_hold || SMPC_SF & 1) return;
+    SMPC_SF = 1; IREG(0) = 0; IREG(1) = 0x0A; IREG(2) = 0xF0; R8(0x2010001F) = 0x10; p_asked = 1;
+}
+static u32 cross(u32 was, int v, u32 less, u32 more) { return v < (was & less ? -40 : -64) ? less : v > (was & more ? 40 : 64) ? more : 0; }      /* a stick as two buttons, without flutter */
+/* A trigger rests at 0 on the real pad. Some emulators leave it at 127, or press only the button: so the lowest value seen counts as the rest. */
+static int pedal(int i, int v, u32 down)
+{
+    static u8 low[2]; if (dev != C_3D) low[i] = 144; if (v < low[i]) low[i] = v; v = v < low[i] ? 0 : (v - low[i]) * 255 / (255 - low[i]);
+    return v < 12 && down ? 255 : v;
+}
+static u32 pad(void)                      /* the first controller found */
+{
+    static u32 last, was; static int miss; u32 sr, k = 0; int at = 0, kind = C_NONE;
+    __asm__("stc sr,%0" : "=r"(sr)); __asm__ volatile("ldc %0,sr" : : "r"(sr | 0xF0)); pad_latch(); int got = p_new; p_new = 0; memcpy(p_raw, p_lat, 24); __asm__ volatile("ldc %0,sr" : : "r"(sr));
+    if (!got) return last;
+    for (int port = 0; port < 2 && !kind; port++) for (int n = p_raw[at++] & 15; n && !kind && at < 16; n--) {
+        int id = p_raw[at++]; const u8 *d = p_raw + at; if (id == 0xFF) continue;     /* an empty socket of a multitap */
+        at += id & 15; if (id == 0xE1 || id == 0xE2) { kind = C_PAD; k = ~d[0] & 0xFF; } if (id >> 4 > 1 || (id & 15) < 2) continue;
+        kind = id == 0x16 ? C_3D : id == 0x13 ? C_WHEEL : id == 0x15 ? C_STICK : C_PAD; k = (~d[0] & 0xFF) | (~d[1] >> 4 & 15) << 8 | (d[1] & 8 ? 0 : K_L);
+        an_x = kind == C_PAD ? 0 : d[2] - 128; an_y = kind == C_3D || kind == C_STICK ? d[3] - 128 : 0;
+       if (kind == C_3D) { an_gas = pedal(0, d[4], k & K_R); an_br = pedal(1, d[5], k & K_L); }
     }
-    u32 l = r; r = SEL(0x40); u32 d = SEL(0x20), x = SEL(0x00);
-    if ((d & 3) == 3 || (d & 12) == 12) { ctl = C_NONE; return 0; }      /* up with down, or left with right: no pad there */
-    ctl = C_PAD; return r | d << 4 | x << 8 | (l & 8 ? K_L : 0);
+    if (!kind && ++miss < 6) return last; miss = 0; dev = ctl = kind;     /* a bad reading now and then: keep the last one */
+    if ((k & 0x30) == 0x30) k &= ~0x30; if ((k & 0xC0) == 0xC0) k &= ~0xC0;
+    if (an_off && kind > C_PAD) ctl = C_PAD;
+    was = kind == C_3D || kind == C_STICK ? cross(was, an_x, K_LEFT, K_RIGHT) | cross(was, an_y, K_UP, K_DOWN) : 0; if (!driving_ || ctl == C_PAD) k |= was;
+    return last = k;
 }
 
 /* ---------- the two arcade programs take turns ---------- */
@@ -601,7 +612,7 @@ void sub_turn(void)                       /* the first processor lets the second
     for (u32 n = 0; !SHARED(f_ready) && !SHARED(f_done); n++) if (n > 400000) stuck(1);         /* until it has read the camera, as on the arcade */
 }
 static void sub_finish(void) { if (!turned) sub_turn(); turned = 0; if (two) { for (u32 n = 0; !SHARED(f_done); n++) { look(); for (volatile int i = 0; i < 12; i++) ; if (n > 100000) stuck(2); } PURGE(); } }
-static void smpc(u32 c) { while (R8(0x20100063) & 1) ; R8(0x20100063) = 1; R8(0x2010001F) = c; while (R8(0x20100063) & 1) ; }
+static void smpc(u32 c) { p_hold = 1; while (R8(0x20100063) & 1) ; R8(0x20100063) = 1; R8(0x2010001F) = c; while (R8(0x20100063) & 1) ; p_hold = 0; }
 static void sound_off(void)               /* the start-up jingle leaves the effect unit running, and it writes over part of sound memory */
 {
     smpc(7); R16(0x25B00400) = 0x0200;
@@ -657,8 +668,8 @@ static int watching, sel_; static u8 was4;
 #define AUTOPLAY 0
 #endif
 static int diff = 2;              /* 0 easy, 1 medium, 2 arcade */
-static int opt_flags(void) { return show_ms << 1 | (2 - diff) << 2; }
-static void opt_set(int f) { diff = 2 - (f >> 2 & 3); if (diff < 0) diff = 2; }
+static int opt_flags(void) { return show_ms << 1 | (2 - diff) << 2 | an_off << 4; }
+static void opt_set(int f) { diff = 2 - (f >> 2 & 3); if (diff < 0) diff = 2; an_off = f >> 4 & 1; }
 static void save_now(void);
 #define AW(a) R16_(a)
 #define AB(a) (a_ram[(a) & 0x7FFF])
@@ -696,6 +707,9 @@ static void controls(void)
 #ifdef FLASH
     { static int n; if (ph == 9 && n < 90) n++, a_ram[0x7CF0] = 0xFF; }
 #endif
+#ifdef MENUAT                                                   /* test: open the options without a button */
+    { static int n; if (++n == 300) menu_open(1), m_at = MENUAT; }
+#endif
     if (combo(k)) soft = R16_(0xFC00) & 0x8000 ? 1 : 2; if ((k & K_ABC) == K_ABC) hit &= ~K_START;
     { static int was = -1; if (ph != was) { if (was >= 0 && ph != 9 && ph != 6 && !lp_on) save_now(); was = ph; } }
     { static u32 was; static int chord; u32 h = k & (K_X | K_Y | K_Z), up = was & ~h; was = h;       /* X, Y and Z together: self-driving; X let go alone: figures */
@@ -718,6 +732,7 @@ static void controls(void)
     } else if (drive && ctl == C_WHEEL) {      /* the paddles behind the wheel change gear: left down, right up */
         t = an_x * 72 / 112; t = t > 72 ? 72 : t < -72 ? -72 : t; wheel = t; shift = k & K_DOWN ? 1 : k & K_UP ? -1 : 0;
     }
+    else if (drive && ctl == C_STICK) { if (!t || an_x > 8 || an_x < -8) { t = an_x * 72 / 112; t = t > 72 ? 72 : t < -72 ? -72 : t; wheel = t; } }
     if (auto_on && drive) shift = 0, g_v = b_v = -1; if (auto_on && drive) wheel = t = ad_drive(&gas, &brake, &shift); ad_rivals(auto_on && ph == 9);
     if (ph == 4) {                           /* choosing the gearbox: one step for each press, and all the time you like */
         if (!was4) sel_ = 0; was4 = 1; if (hit & K_LEFT && sel_) sel_--; if (hit & K_RIGHT && sel_ < 2) sel_++;
@@ -784,8 +799,8 @@ static void page_end(void)
 static u32 m_old, m_abc; static int m_s;
 static void menu_open(int kind)
 {
-    m_r0 = kind == 5 ? 9 : 11; m_r1 = kind == 5 ? 18 : 22; m_x0 = kind == 5 ? 8 : 2; m_x1 = 40 - m_x0;
-    menu_ = kind; m_at = 0; m_dirty = m_s = 1; m_old = ~0u; m_abc = 0;
+    m_r0 = 9; m_r1 = kind == 5 ? 18 : 24; m_x0 = kind == 5 ? 8 : 2; m_x1 = 40 - m_x0;
+    menu_ = kind; m_at = 0; m_dirty = m_s = 1; m_old = ~0u; m_abc = 0; st_on = 0;
 }
 static COLD void menu_close(void) { menu_ = 0; for (int r = 0; r < 28; r++) d_row[512 + r] = 1; }
 static COLD u32 menu_keys(u32 k)          /* A, B and C count when they are let go, so that all of them with Start can mean something else */
@@ -797,7 +812,7 @@ static COLD cmd_t *panel(cmd_t *c)
 {
     static const char edge[] = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"; const char *e = edge + 36 - (m_x1 - m_x0); int x = m_x0 * 8, y = m_r0 * 8, y1 = m_r1 * 8;
     c = box(c, x, y, m_x1 * 8 - 1, y1 - 1, 4); c = put(c, x, y, e, 0); c = put(c, x, y1 - 8, e, 0);
-    if (menu_ < 6) { int b = 13 * 8 + m_at * 16; c = box(c, x + 8, b - 4, m_x1 * 8 - 9, b + 11, 3); }
+    if (menu_ < 6) { int b = (menu_ == 5 ? 13 : 11) * 8 + m_at * 16; c = box(c, x + 8, b - 4, m_x1 * 8 - 9, b + 11, 3); }
     return c;
 }
 static COLD void m_line(int r, const char *s, int col) { int n = 0; while (s[n]) n++; m_put(r, (40 - n) >> 1, s, col); }
@@ -806,21 +821,47 @@ static COLD void m_row(int r, int i, const char *name, const char *v)
     int x = m_x0 + 3, y = m_x1 - 13, on = m_at == i, col = on ? 2 : 1; m_put(r, x, name, col);
     if (v) { if (on) m_put(r, y, "<", col), m_put(r, y + 9, ">", col); m_put(r, y + 2, v, col); }
 }
+/* The sound test: what the arcade's sound program plays by itself. Left and right choose, A or C plays. */
+static const struct { u8 cmd; char name[19]; } st_tab[] = { { 0x7F, "SILENCE" }, { 0x86, "TITLE" }, { 0x81, "TRANSMISSION" }, { 0x85, "BEFORE THE RACE" }, { 0x84, "RACE WON" }, { 0x83, "FINAL RESULT" }, { 0x82, "RANKING" },
+    { 0x87, "MUSIC 7" }, { 0x88, "MUSIC 8" }, { 0x95, "CHOSEN" }, { 0x91, "RED LIGHTS" }, { 0x92, "GREEN LIGHTS" }, { 0x94, "CHECKPOINT" } };
+#define ST_N 13
+#define ST_ALL (ST_N + 11 + 22)
+static COLD const char *st_name(void)
+{
+    static char b[24]; if (st_at < ST_N) return st_tab[st_at].name; int i = st_at - ST_N;
+    *num(str(b, i < 11 ? "CRASH" : "VOICE"), i < 11 ? i + 1 : i - 10, 3) = 0; return b;
+}
+static COLD void st_play(void)            /* a tune wants silence first, as on the arcade */
+{
+    int i = st_at - ST_N, c = i < 0 ? st_tab[st_at].cmd : i < 11 ? 0xA0 + i : 0xE0 + i - 11; st_on = 1;
+    if (c < 0x90) st_cmd = 0x7F, st_next = c == 0x7F ? 0 : c; else st_cmd = c, st_next = 0;
+}
 static COLD void menu_text(void)
 {
     static const char *const dn[3] = { "EASY", "MEDIUM", "ARCADE" }, *const dt[3] = { "MORE TIME, MUCH SLOWER RIVALS", "A LITTLE MORE TIME, SLOWER RIVALS", "THE ORIGINAL ARCADE SETTINGS" };
     m_dirty = 0; for (int r = m_r0; r < m_r1; r++) for (int x = m_x0; x < m_x1; x++) m_put(r, x, " ", 1);
     if (menu_ == 5) { m_line(11, "PAUSE", 1); m_row(13, 0, "RESUME", 0); m_row(15, 1, "EXIT", 0); return; }
     if (menu_ == 6) return;
-    m_row(13, 0, "START GAME", 0); m_row(15, 1, "DIFFICULTY", dn[diff]); m_row(17, 2, "LINK PLAY", 0);
-    m_line(19, m_at == 0 ? ctl == C_3D ? "STICK, TRIGGERS, A C GEARS" : ctl == C_WHEEL ? "A OR C GAS, B BRAKE" : "A OR C GAS, B BRAKE, L R GEARS" : m_at == 1 ? dt[diff] :
-        "RACE A FRIEND ON A SECOND SATURN", 1);
+    static char info[40]; char *p; const char *t; p = num(str(info, "SOUND "), st_at, 2);
+    m_row(11, 0, "START GAME", 0); m_row(13, 1, "DIFFICULTY", dn[diff]); m_row(15, 2, "LINK PLAY", 0); m_row(17, 3, "ANALOG CONTROLS", an_off ? "OFF" : "ON"); m_row(19, 4, "SOUND TEST", info + 6);
+    if (m_at == 0) t = ctl == C_3D ? "STICK, TRIGGERS, A C GEARS" : ctl == C_WHEEL ? "A OR C GAS, B BRAKE" : "A OR C GAS, B BRAKE, L R GEARS";
+    else if (m_at == 1) t = dt[diff]; else if (m_at == 2) t = "RACE A FRIEND ON A SECOND SATURN";
+    else if (m_at == 4) t = st_name();
+    else if (dev < C_3D) t = dev ? "THIS PAD SENDS NO ANALOG" : "NO CONTROLLER FOUND";
+    else { static char live[40]; p = str(live, dev == C_3D ? "3D PAD " : dev == C_WHEEL ? "WHEEL " : "STICK "); p = str(p, an_x < 0 ? "LEFT" : "RIGHT"); p = num(p, an_x < 0 ? -an_x : an_x, 4);
+        if (dev == C_3D) { p = num(str(p, " GAS"), an_gas, 4); p = num(str(p, " BRAKE"), an_br, 4); } *p = 0; t = live; }
+#ifdef PADRAW                                                   /* test: what the controller chip answered */
+    static char rw[40]; char *q = rw; for (int i = 0; i < 10; i++) q = hex(q, p_raw[i], 2); *q++ = ' '; q = hex(q, R8(0x20100061), 2); *q++ = ' '; q = hex(q, SMPC_SF, 2); *q++ = '0' + p_asked; *q = 0; t = rw;
+#endif
+    m_line(21, t, 1);
 }
 static COLD int menu_step(u32 k)          /* one look at the pad; says whether something changed */
 {
-    u32 hit = menu_keys(k); int last = menu_ == 5 ? 1 : 2, s = hit & K_LEFT ? -1 : hit & (K_RIGHT | K_A | K_C) ? 1 : 0;
+    u32 hit = menu_keys(k); int last = menu_ == 5 ? 1 : 4, s = hit & K_LEFT ? -1 : hit & (K_RIGHT | K_A | K_C) ? 1 : 0;
     if (menu_ == 1) {                      /* the title waits for the menu, and any other page of the demonstration makes way for it */
         if (AB(0xFC0A) != 3) { AB(0xFE70) = 3; AB(0xFC0B) = 0xFF; } else if (AB(0xFE74) > 4) { AB(0xFE70) = 3; AB(0xFC0B) = AB(0xFE72) = 0xFF; } else if (AB(0xFE74) == 4 && AW(0xFE84) < 60) ASET(0xFE84, 60);
+        static int held; held = k & (K_LEFT | K_RIGHT) && m_at == 4 ? held + 1 : 0; if (held > 12 && held % 3 == 0) hit |= k & (K_LEFT | K_RIGHT), s = k & K_LEFT ? -1 : 1;
+        if (m_at == 3) m_dirty = 1;        /* live values */
     } else if (menu_ != 5) return 0;
     if (!hit) return 0;
     m_dirty = 1;
@@ -829,13 +870,15 @@ static COLD int menu_step(u32 k)          /* one look at the pad; says whether s
     else if (hit & K_B) menu_ = 3;
     else if (m_at == 2 ? hit & (K_START | K_A | K_C) : hit & K_START || (!m_at && hit & (K_A | K_C))) menu_ = m_at == 2 ? 4 : 2;
     else if (s && m_at == 1) { diff += s; diff = diff < 0 ? 2 : diff > 2 ? 0 : diff; }
+    else if (s && m_at == 3 && (dev < C_3D || hit & (K_A | K_C))) an_off ^= 1;      /* turning the stick here only moves the numbers */
+    else if (m_at == 4 && hit & (K_A | K_C)) st_play(); else if (s && m_at == 4) st_at = (st_at + s + ST_ALL) % ST_ALL;
     return 1;
 }
 static COLD void menu_done(void)          /* start, close or link: the game stands still for this */
 {
     int was = menu_; diff_set(diff); page_begin();
     if (was == 4) { menu_ = 6; m_r0 = 8; m_r1 = 25; m_dirty = 1; link_page(); if (soft) return; }
-    menu_close(); save_now(); page_end(); if (was == 2) start_p = 4; else if (was == 4) { menu_open(1); m_at = 2; }
+    menu_close(); save_now(); page_end(); if (was == 3 && st_on) st_cmd = 0x7F, st_next = 0; if (was == 2) start_p = 4; else if (was == 4) { menu_open(1); m_at = 2; }
 }
 #include "linkplay.h"
 static int lp_dips(void) { return lp_on ? 0x7F & ~(8 | lp_me) : 0x7F; }   /* the arcade's switches: the upright cabinet, whose sound board plays the music too; two machines, and which one this is */
@@ -860,7 +903,8 @@ void vbin_c(void)                         /* blanking starts: show the finished 
     if (q_state == 1 && (int)(vb_n - q_last) >= 2) { look(); if (v1_busy) return; if (q_list) { V1(TVMR) = 8; V1(FBCR) = 3; } put_in_place(); q_last = vb_n; q_state = 2; return; }
 }
 void vbout_c(void) { SCU_IST = ~2u; REARM();
-    if (q_state == 2) { if (q_list) { u32 y; do { V2(2); y = V2(0x0A) & 0x3FF; } while (y < 2 || y > 200); V1(TVMR) = 0; jump(q_at); kick(); } q_state = 0; return; }
+    if (q_state == 2) { if (q_list) { u32 y; do { V2(2); y = V2(0x0A) & 0x3FF; } while (y < 2 || y > 200); V1(TVMR) = 0; jump(q_at); kick(); } q_state = 0; }
+    pad_ask();
 }
 /* The game always makes 30 steps a second. At 50 Hz a picture lasts 40 ms, so some pictures get two steps, or three after a long delay. */
 #define STEP_US 33367
@@ -983,7 +1027,7 @@ static void again(void)                   /* back to the title: everything is st
 {
     memset(a_tile, 0, 0x11000); memset(a_ram + 0x400, 0, 0x14000 - 0x400); memset(a_sub + 0x3A00, 0, 0x600); memset(a_io, 0xFF, 8); a_io[2] = 0; a_io[3] = lp_dips();
     for (int i = 0; i < (int)sizeof d_row; i++) d_row[i] = 1;
-    t_full = 1; SHARED(f_go) = 0; SHARED(f_done) = 0; SHARED(f_ready) = 0; SHARED(f_alive) = 0; turned = fresh_list = off = skip = debt = start_p = menu_ = paused_ = note_t = soft = wheel = 0; was4 = 0; pad_was = ~0u;
+    t_full = 1; SHARED(f_go) = 0; SHARED(f_done) = 0; SHARED(f_ready) = 0; SHARED(f_alive) = 0; turned = fresh_list = off = skip = debt = start_p = menu_ = paused_ = note_t = soft = wheel = 0; was4 = 0; st_cmd = st_next = st_on = 0; pad_was = ~0u;
     snd_n = 0; snd_head = 0; sub_begin(); sound_on(); sound_mute(0); g_sp = 0xFFFFBF00; play();
 }
 /* Leaving the game. The Saroo's firmware starts its menu from the cartridge when the console starts, so with a Saroo the whole console is
@@ -994,7 +1038,7 @@ static void leave(void)
     for (int i = 0, same_ = 1; i < 5; i++) { if (R8(0x22000060 + i) != id[i]) same_ = 0; if (i == 4 && same_) cart = 1; }
     smpc(3); smpc(7); R16(0xFFFFFE80) = 0xA500; R16(0xFFFFFEE2) = 0; R16(0xFFFFFE60) = 0; R8(0xFFFFFE02) = 0; R16(0xFFFFFEE0) = 0; R32(0x25FE00A0) = 0xBFFF; R32(0x26000250) = slave_was;
     if (!cart && v && !(v & 1) && (v < 0x80000 || (v >= 0x06000000 && v < 0x06004000))) { smpc(0x19); set_vbr((u32 *)0x06000000); __asm__ volatile("ldc %0,sr" : : "r"(0xF0)); PURGE(); ((void (*)(void))v)(); }
-    R8(0x20100063) = 1; R8(0x2010001F) = 0x0D; for (;;) ;
+    p_hold = 1; while (R8(0x20100063) & 1) ; R8(0x20100063) = 1; R8(0x2010001F) = 0x0D; for (;;) ;
 }
 extern void go_fresh(u32 sp, void (*f)(void));
 static COLD void restart(void)                 /* also the way into and out of a linked game */
@@ -1039,6 +1083,7 @@ int main(void)
 #ifdef AUTO
     auto_on = 1; show_ms = !NOFIG;
 #endif
+    R8(0x2010007D) = 0; R8(0x2010007F) = 0; R8(0x20100079) = 0; R8(0x2010007B) = 0;      /* the controller chip works both ports */
     watch(); play();
     return 0;
 }
